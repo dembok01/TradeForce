@@ -1,4 +1,4 @@
-import { getPaymentQueue, signedProofUrl } from "@/lib/data/billing";
+import { getPaymentQueue, signedProofUrls, type PaymentClaim } from "@/lib/data/billing";
 import { formatInr } from "@/lib/billing/plans";
 import { fmtAge } from "@/lib/ops-health";
 import { AutoRefresh } from "@/components/dashboard/auto-refresh";
@@ -23,6 +23,49 @@ function fmtWhen(iso: string | null) {
   return iso ? fmtAge(iso) : "—";
 }
 
+/** Name, email and phone: everything needed to reach a trader about a payment. */
+function Trader({ p }: { p: PaymentClaim }) {
+  return (
+    <td className="px-4 py-2 align-top">
+      <div className="font-medium">{p.fullName ?? "—"}</div>
+      <a
+        href={`mailto:${p.email ?? ""}?subject=${encodeURIComponent(`Your TradeForce payment ${p.reference}`)}`}
+        className="text-primary hover:underline"
+      >
+        {p.email ?? "unknown"}
+      </a>
+      {p.phone ? (
+        <div>
+          <a href={`tel:${p.phone}`} className="text-xs text-muted-foreground hover:underline">
+            {p.phone}
+          </a>
+        </div>
+      ) : null}
+    </td>
+  );
+}
+
+/** A thumbnail that opens the full screenshot, so a proof is seen without a click. */
+function Proof({ url }: { url: string | undefined }) {
+  return (
+    <td className="px-4 py-2 align-top">
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" title="Open full screenshot">
+          {/* eslint-disable-next-line @next/next/no-img-element -- signed, ten-minute URL; nothing for next/image to optimise or cache */}
+          <img
+            src={url}
+            alt="Payment screenshot"
+            loading="lazy"
+            className="h-20 w-14 rounded border bg-muted object-cover object-top hover:opacity-80"
+          />
+        </a>
+      ) : (
+        <span className="text-xs text-muted-foreground">none</span>
+      )}
+    </td>
+  );
+}
+
 export default async function AdminPaymentsPage() {
   const all = await getPaymentQueue();
   const destination = payee();
@@ -33,13 +76,8 @@ export default async function AdminPaymentsPage() {
 
   // Signed links are minted per render and die in ten minutes, so they are
   // generated here rather than stored anywhere.
-  const proofs = new Map(
-    await Promise.all(
-      [...waiting, ...unpaid].map(
-        async (p) => [p.id, await signedProofUrl(p.proof_path)] as const
-      )
-    )
-  );
+  const proofs = await signedProofUrls(all.map((p) => p.proof_path));
+  const proofOf = (p: PaymentClaim) => (p.proof_path ? proofs.get(p.proof_path) : undefined);
 
   const approvedTotal = decided
     .filter((p) => p.status === "approved")
@@ -86,22 +124,7 @@ export default async function AdminPaymentsPage() {
           {[...waiting].reverse().map((p) => (
             <tr key={p.id}>
               <td className="whitespace-nowrap px-4 py-2 align-top">{fmtWhen(p.claimed_at)}</td>
-              <td className="px-4 py-2 align-top">
-                <div className="font-medium">{p.fullName ?? "—"}</div>
-                <a
-                  href={`mailto:${p.email ?? ""}?subject=${encodeURIComponent(`Your TradeForce payment ${p.reference}`)}`}
-                  className="text-primary hover:underline"
-                >
-                  {p.email ?? "unknown"}
-                </a>
-                {p.phone ? (
-                  <div>
-                    <a href={`tel:${p.phone}`} className="text-xs text-muted-foreground hover:underline">
-                      {p.phone}
-                    </a>
-                  </div>
-                ) : null}
-              </td>
+              <Trader p={p} />
               <td className="whitespace-nowrap px-4 py-2 align-top font-mono text-xs">
                 {p.reference}
               </td>
@@ -114,20 +137,7 @@ export default async function AdminPaymentsPage() {
               <td className="whitespace-nowrap px-4 py-2 align-top font-mono text-xs">
                 {p.utr ?? "—"}
               </td>
-              <td className="px-4 py-2 align-top">
-                {proofs.get(p.id) ? (
-                  <a
-                    href={proofs.get(p.id)!}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary hover:underline"
-                  >
-                    screenshot
-                  </a>
-                ) : (
-                  <span className="text-xs text-muted-foreground">none</span>
-                )}
-              </td>
+              <Proof url={proofOf(p)} />
               <td className="px-4 py-2 align-top">
                 <PaymentDecision
                   id={p.id}
@@ -149,10 +159,7 @@ export default async function AdminPaymentsPage() {
           {[...unpaid].reverse().map((p) => (
             <tr key={p.id} className="opacity-70">
               <td className="whitespace-nowrap px-4 py-2 align-top">{fmtWhen(p.created_at)}</td>
-              <td className="px-4 py-2 align-top">
-                <div className="font-medium">{p.fullName ?? "—"}</div>
-                <span className="text-muted-foreground">{p.email ?? "unknown"}</span>
-              </td>
+              <Trader p={p} />
               <td className="whitespace-nowrap px-4 py-2 align-top font-mono text-xs">
                 {p.reference}
               </td>
@@ -179,17 +186,26 @@ export default async function AdminPaymentsPage() {
 
       {decided.length > 0 ? (
         <Panel title="Decided" note="newest first">
-          <Table cols={["When", "Trader", "Reference", "Amount", "Outcome", "By"]}>
+          <Table
+            cols={["When", "Trader", "Reference", "Period", "Amount", "UPI transaction", "Proof", "Outcome", "By"]}
+          >
             {decided.map((p) => (
               <tr key={p.id}>
                 <td className="whitespace-nowrap px-4 py-2 align-top">{fmtWhen(p.decided_at)}</td>
-                <td className="px-4 py-2 align-top">{p.email ?? "unknown"}</td>
+                <Trader p={p} />
                 <td className="whitespace-nowrap px-4 py-2 align-top font-mono text-xs">
                   {p.reference}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2 align-top">
+                  {p.months} month{p.months === 1 ? "" : "s"}
                 </td>
                 <td className="whitespace-nowrap px-4 py-2 align-top tabular-nums">
                   {formatInr(Number(p.amount_inr))}
                 </td>
+                <td className="whitespace-nowrap px-4 py-2 align-top font-mono text-xs">
+                  {p.utr ?? "—"}
+                </td>
+                <Proof url={proofOf(p)} />
                 <td className="px-4 py-2 align-top">
                   <span
                     className={`rounded px-1.5 py-0.5 text-xs ${

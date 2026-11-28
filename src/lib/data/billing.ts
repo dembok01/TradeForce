@@ -112,18 +112,24 @@ export async function getPaymentQueue(limit = 200): Promise<PaymentClaim[]> {
 }
 
 /**
- * A short-lived link to a proof screenshot. The bucket is private, so this is
- * the only way to see one, and the link dies in ten minutes — long enough to
- * check a payment, short enough that a copied admin URL is not a leak.
+ * Short-lived links to proof screenshots, keyed by storage path. The bucket is
+ * private, so this is the only way to see one, and the links die in ten
+ * minutes — long enough to check a payment, short enough that a copied admin
+ * URL is not a leak. One request for the whole page, not one per row.
  */
-export async function signedProofUrl(path: string | null): Promise<string | null> {
-  if (!path) return null;
+export async function signedProofUrls(
+  paths: (string | null)[]
+): Promise<Map<string, string>> {
+  const wanted = [...new Set(paths.filter((p): p is string => Boolean(p)))];
+  if (!wanted.length) return new Map();
   const { data, error } = await createServiceClient()
     .storage.from(PROOF_BUCKET)
-    .createSignedUrl(path, 600);
+    .createSignedUrls(wanted, 600);
   if (error) {
-    log.error("proof signed url failed", { detail: error.message });
-    return null;
+    log.error("proof signed urls failed", { detail: error.message });
+    return new Map();
   }
-  return data?.signedUrl ?? null;
+  return new Map(
+    data.flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl] as const] : []))
+  );
 }
